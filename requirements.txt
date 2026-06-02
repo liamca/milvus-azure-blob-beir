@@ -1,0 +1,19 @@
+# Core vector DB client
+pymilvus>=2.4.0
+
+# BEIR benchmark framework
+beir>=2.2.0
+
+# Sentence embedding models
+sentence-transformers>=3.0.0
+
+# Evaluation
+pytrec-eval-terrier>=0.5.6
+
+# Numeric / ML utilities
+numpy>=1.26.0
+torch>=2.2.0           # CPU wheels are fine for encoding; use GPU build for speed
+
+# Dataset download (used by beir.util)
+requests>=2.31.0
+tqdm>=4.66.0

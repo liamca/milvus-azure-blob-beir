@@ -1,0 +1,92 @@
+# Milvus Standalone with Azure Blob Storage (Entra ID / managed identity auth)
+# Compatible with Milvus 2.6.x (stable) or 3.0-beta
+#
+# Storage account: liamcastore (westus2)
+#   - allowSharedKeyAccess: false  → managed identity required (no account keys)
+#   - publicNetworkAccess: Disabled → Milvus must run in Azure (same VNET/private
+#     endpoint), or public access must be temporarily enabled for local Docker testing.
+#
+# Auth: Azure DefaultAzureCredential via service principal env vars
+#   AZURE_CLIENT_ID     = SP appId (milvus-liamcastore-sp)
+#   AZURE_TENANT_ID     = Azure AD tenant
+#   AZURE_CLIENT_SECRET = SP password
+#
+# Container: milvus  (created via ARM — setup-azure.sh)
+#
+# USAGE:
+#   1. Copy .env.example to .env and fill in credentials (or run setup-azure.sh)
+#   2. docker compose up -d
+#
+# NOTE on Milvus 3.0-beta + Azure Blob:
+#   Bug #49931 (Storage V3 insert crash on Azure) has fix PRs #50047/#50048
+#   with lgtm+ci-passed — pending final merge as of June 2026.
+#   Use MILVUS_IMAGE=milvusdb/milvus:v2.6.17 until the fix lands in a release.
+
+services:
+  etcd:
+    container_name: milvus-etcd
+    image: quay.io/coreos/etcd:v3.5.18
+    environment:
+      - ETCD_AUTO_COMPACTION_MODE=revision
+      - ETCD_AUTO_COMPACTION_RETENTION=1000
+      - ETCD_QUOTA_BACKEND_BYTES=4294967296
+      - ETCD_SNAPSHOT_COUNT=50000
+    command: >
+      etcd
+      --advertise-client-urls=http://127.0.0.1:2379
+      --listen-client-urls=http://0.0.0.0:2379
+      --data-dir=/etcd
+    healthcheck:
+      test: ["CMD", "etcdctl", "endpoint", "health"]
+      interval: 30s
+      timeout: 20s
+      retries: 3
+    volumes:
+      - etcd_data:/etcd
+
+  standalone:
+    container_name: milvus-standalone
+    image: ${MILVUS_IMAGE:-milvusdb/milvus:v2.6.17}
+    command: ["milvus", "run", "standalone"]
+    security_opt:
+      - seccomp:unconfined
+    environment:
+      ETCD_ENDPOINTS: etcd:2379
+      # Storage account name — required for URL construction even with IAM auth.
+      # Milvus builds: https://<MINIO_ACCESS_KEY_ID>.blob.core.windows.net/...
+      # MINIO_ADDRESS sets minio.address — for Azure this is the global endpoint suffix only.
+      # Milvus builds the full URL as: https://<accessKeyID>.blob.<address>:<port>/
+      # So: https://liamcastore.blob.core.windows.net:443/
+      MINIO_ADDRESS: core.windows.net
+      MINIO_ACCESS_KEY_ID: ${AZURE_ACCOUNT_NAME:-liamcastore}
+      # Managed identity via Azure SDK for Go DefaultAzureCredential.
+      # With useIAM: true + cloudProvider: azure, Milvus uses azidentity.DefaultAzureCredential
+      # which picks up EnvironmentCredential from these three env vars:
+      AZURE_CLIENT_ID: ${AZURE_CLIENT_ID}
+      AZURE_TENANT_ID: ${AZURE_TENANT_ID}
+      AZURE_CLIENT_SECRET: ${AZURE_CLIENT_SECRET}
+      # Workload identity federation: token file used as federated client assertion.
+      # WorkloadIdentityCredential reads this JWT and exchanges it with Azure AD
+      # for a storage access token. Federated credential configured on the app:
+      #   issuer=https://sts.windows.net/{tenant}/, subject=SP OID, aud=https://storage.azure.com
+      AZURE_FEDERATED_TOKEN_FILE: /tmp/azure-federated-token
+      # No MINIO_SECRET_ACCESS_KEY — allowSharedKeyAccess is disabled on liamcastore.
+    volumes:
+      - ./configs/user.yaml:/milvus/configs/user.yaml
+      - milvus_data:/var/lib/milvus
+      - /tmp/azure-federated-token:/tmp/azure-federated-token:ro
+    ports:
+      - "19530:19530"   # gRPC
+      - "9091:9091"     # REST / metrics
+    depends_on:
+      etcd:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9091/healthz"]
+      interval: 30s
+      timeout: 20s
+      retries: 3
+
+volumes:
+  etcd_data:
+  milvus_data:

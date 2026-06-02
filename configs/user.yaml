@@ -1,0 +1,63 @@
+# Milvus user configuration overrides
+# This file is mounted into the container at /milvus/configs/user.yaml
+#
+# Configures Azure Blob Storage as the object store backend using
+# Entra ID / managed identity authentication (no shared keys required).
+#
+# Azure Blob Storage is surfaced through Milvus' "minio" config section
+# using cloudProvider: azure.  The mapping is:
+#
+#   minio.accessKeyID  = Azure Storage Account name  (identifies the account)
+#   minio.useIAM       = true  (enables OAuth / DefaultAzureCredential)
+#   minio.bucketName   = Azure Blob container name
+#   minio.address      = core.windows.net  (NOT <account>.blob.core.windows.net)
+#
+# When useIAM: true, Milvus uses the Azure C++ SDK's DefaultAzureCredential,
+# which resolves credentials from environment variables in this order:
+#   1. EnvironmentCredential  — AZURE_CLIENT_ID + AZURE_TENANT_ID + AZURE_CLIENT_SECRET
+#   2. WorkloadIdentityCredential — AKS federated token
+#   3. ManagedIdentityCredential  — Azure VM / ACI / App Service IMDS
+#
+# For local Docker development, set env vars for a service principal
+# (see .env.example and setup-azure.sh).
+#
+# NOTE: liamcastore has allowSharedKeyAccess=false, so useIAM MUST be true.
+#
+# Milvus 2.6.x supports cloudProvider: azure natively.
+# Milvus 3.0-beta Storage V3 also supports Azure backends.
+# The Azure insert-crash bug (#49931) has fix PRs #50047 / #50048 with
+# lgtm+ci-passed — pending final approver merge into master.
+
+common:
+  storageType: remote   # use remote object storage (not local disk)
+
+minio:
+  address: core.windows.net   # Azure Blob global endpoint suffix
+  port: 443
+  useSSL: true
+  useIAM: true                   # Entra ID auth via DefaultAzureCredential (service principal)
+  iamEndpoint: ""               # not used for Azure SDK for Go credential chain
+  # accessKeyID = storage account name for URL construction, injected via MINIO_ACCESS_KEY_ID
+  bucketName: "milvus"           # Azure Blob container name
+  rootPath: "scifact"            # logical prefix inside the container (no underscores on Azure)
+  cloudProvider: azure
+  useVirtualHost: false          # Azure Blob uses path-style addressing
+  region: ""                     # not required for Azure Blob
+
+# ── Milvus 3.0-beta Storage V3 note ────────────────────────────────────────
+# Storage V3 is enabled by default in 3.0-beta. It stores columnar Parquet
+# data and immutable Avro manifests directly on object storage, enabling:
+#   • External Collection (query lake files zero-copy)
+#   • Snapshots          (point-in-time read-only views)
+#   • Self-describing datasets readable by any S3 client
+#
+# Bug #49931 (Azure insert crash in Storage V3) fix PRs:
+#   PR #50047: abort packed writers on failed v3 storage writes  [lgtm, ci-passed]
+#   PR #50048: align azure address uri with milvus-storage       [lgtm, ci-passed]
+#   Both are pending final approver merge into master as of June 2026.
+#   Use v2.6.17 (stable) until a post-fix nightly 3.0 image is available.
+#
+# To explicitly opt in/out of Storage V3 (2.6.x only; 3.0 always uses V3):
+# common:
+#   storage:
+#     storageVersion: 3   # or 2 to stay on legacy binlog format
