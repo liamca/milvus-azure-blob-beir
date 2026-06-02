@@ -1,5 +1,9 @@
-# Core vector DB client
+# Core vector DB client + sparse/BM25 model utilities
 pymilvus>=2.4.0
+pymilvus.model>=0.3.0   # BM25EmbeddingFunction (install with: pip install "pymilvus[model]")
+
+# BM25 tokeniser dependency (auto-installed by pymilvus.model, listed here for clarity)
+nltk>=3.9.1
 
 # BEIR benchmark framework
 beir>=2.2.0
